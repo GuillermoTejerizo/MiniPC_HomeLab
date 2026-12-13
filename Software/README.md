@@ -58,7 +58,7 @@ Con todo ya instalado puedo acceder desde mi equipo personal al servidor desde u
 ![Acceso a Proxmox](./Imagenes/interfaz_proxmox.png)<br>
 
 ### Configuracion
-Debido a que para acceder por el buscador tengo que usar el usuario `root`, y es un fallo de seguridad, voy a deshabilitar el usuario `root` y crear un usuario personal con el que trabajar y administrar. Para llevar esto a cabo voy a deshabilitar la conexion por **SSH** de `root`, ademas voy a crear dos usuarios: `adminlinux` es un usuario Linux con capacidad de elevar privilegios mediante **sudo** y pensado en administrar el SO y usar SSH; `operador@pve` es un usuario de Proxmox (sin cuenta Linux) que servira para encender, apagar, reiniciar y acceder a las consolas de la VM autorizadas, pero no podra crearla o eliminarlas.<br>
+Debido a que para acceder por el buscador tengo que usar el usuario `root`, y es un fallo de seguridad, voy a deshabilitar el usuario `root` y crear un usuario personal con el que trabajar y administrar. Para llevar esto a cabo voy a deshabilitar la conexion por **SSH** de `root`, ademas voy a crear dos usuarios: `adminlinux` es un usuario Linux con capacidad de elevar privilegios mediante **sudo** y pensado en administrar el SO y usar SSH; `operador@pve` es un usuario de Proxmox (sin cuenta Linux) que servira para encender, apagar, reiniciar y acceder a las consolas de la VM autorizadas, pero no podra crearlas o eliminarlas.<br>
 
 **Dato:**<br>
 ```
@@ -69,3 +69,90 @@ Otro dato curioso es que Proxmox VE funciona sobre Debian, siendo este el Linux 
 <br>
 
 #### Usuario adminlinux
+Desde el servidor fisico voy crear el usuario:<br>
+```bash
+adduser adminlinux
+```
+<br>
+
+Para asegurar si esta sudo instalado de base uso:<br>
+```bash
+which  sudo
+```
+<br>
+
+Al no devolver ninguna ruta, me indica que no esta instalado. Procedo a instalarlo:<br>
+```bash
+apt update
+apt install sudo
+```
+<br>
+
+Tras instalar sudo, agrego el usuario `adminlinux` en el grupo `sudo` para darle privilegios:<br>
+```bash
+usermod -aG sudo adminlinux
+```
+<br>
+
+Ahora puedo hacer login con **adminlinux**, pero no tengo permisos de administrador. Esto evita que pueda crear VM o realizar cualquier cosa en la interfaz web (*Aunque el usuario pertenezca al grupo sudo en linux no le da permisos de administrador en Proxmox*). Para que el usuario tenga permisos, con **root** se los asignos en **Centro de datos > permisos > Agregar**, y en la ventana que se despliega indico la ruta, el usuario y el rol ademas de indicar que se propagan los permisos:<br>
+
+![Permisos del usuario adminlinux](./Imagenes/permisos_adminlinux.png)<br>
+
+
+#### Usuario operador@pve
+Este usuario voy a crearlo desde el navegador. Para ello se realiza desde **Centro de datos > Permisos > Usuarios > Agregar**, aqui indico el nombre, el dominio (*Proxmox VE*) e indico que que este activo:<br>
+
+![Crear usuario operador](./Imagenes/crear_operador.png)<br>
+
+Para dar los permisos que quiero al usuario tengo que crear un rol personalizado para despues asignarlo de la misma forma que hice antes, para poder crearlo hay que ir a **Centro de datos > Permisos > Roles > Crear**. El rol lo voy a llamar `VMOperador` e indicaremos los siguientes privilegios:<br>
+
+| Permiso | Funcion |
+|---------|---------|
+| `VM.Audit` | Permite consultar la configuracion y el estado de las VM |
+| `VM.PowerMgmt` | Permite gestionar el encendido, apagado, parada y reinicio de las VM |
+| `VM.Console` | Permite acceder a la consola de las VM |
+<br>
+
+![Crear rol VMOperador](./Imagenes/rol_VMOperador.png)<br>
+
+
+
+## Problemas
+### apt update
+A la hora de realizar un `apt update` me salio el siguiente error:<br>
+
+![Error apt update](./Imagenes/apt_update.png)<br>
+
+Este error indica que el servidor de **Proxmox** rechaza la peticion porque no tengo error para acceder a esos repositorios. Esto se debe a que esos repositorios son **Enterprise** y es necesario tener un suscripcion valida. En mi caso tengo que acceder a los repositorios **No-Subscription**, asi ya podemos tener actualizado Proxmox. Para solucionar el problema tengo que deshabilitar el repositorio **Enterprise de Ceph** y habilitar el repositorio **No-Subscription**.<br>
+
+En `/etc/apt/sources.list.d` hay tres archivos;<br>
+
+```
+ceph.sources
+debian.sources
+pve-enterprise.sources
+```
+<br>
+
+Lo primero es hacer una copia de seguridad:<br>
+
+```bash
+mkdir -p /root/backup-repositorios
+cp -a /etc/apt/sources.list.d/. /root/backup-repositorios
+```
+<br>
+
+Con la copia de seguridad ya realizada, voy a proceder a deshabilitar **Enterprise**. Para ello modifico el archivo `/etc/apt/sources.list.d/pve-enterprise.sources`, agrego `Enable: no`. Tambien modifico el archivo `/etc/apt/source.list.d/ceph.sources` y agrego al final `Enable: no`.<br>
+
+Ahora activo el repositorio **No-Subscription**, y para ello creo el archivo `/etc/apt/sources.list.d/proxmox.sources` y agrego:<br>
+
+```
+Types: deb
+URIs: http://download.proxmox.com/debian/pve
+Suites: trixie
+Components: pve-no-subscription
+Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+```
+<br>
+
+Al volver intentar `apt update` ya no aparecen los errores y podemos usar `apt upgrade` para actualizar.
